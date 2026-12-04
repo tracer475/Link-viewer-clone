@@ -19,6 +19,8 @@ admob = "23.2.0"
 recyclerview = "1.3.2"
 swiperefreshlayout = "1.1.0"
 documentfile = "1.0.1"
+junit = "4.13.2"
+robolectric = "4.13"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -50,6 +52,9 @@ android-pdf-viewer = { group = "io.github.afreakyelf", name = "Pdf-Viewer", vers
 pdfbox-android = { group = "com.tom-roush", name = "pdfbox-android", version.ref = "pdfbox" }
 
 play-services-ads = { group = "com.google.android.gms", name = "play-services-ads", version.ref = "admob" }
+
+junit = { group = "junit", name = "junit", version.ref = "junit" }
+robolectric = { group = "org.robolectric", name = "robolectric", version.ref = "robolectric" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

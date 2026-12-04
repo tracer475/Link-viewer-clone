@@ -64,8 +64,14 @@ class PdfDocumentAdapter(
         doc: PdfDocument,
         targetWidth: Int
     ) {
-        imageView.setImageResource(R.drawable.ic_document)
-        imageView.setColorFilter(imageView.context.getColor(R.color.accent))
+        val docType = com.linkecosystem.linkviewer.data.model.DocumentType.fromFilenameOrUri(doc.filename)
+        if (docType.isPowerPoint) {
+            imageView.setImageResource(R.drawable.ic_pptx_redesigned)
+            imageView.clearColorFilter()
+        } else {
+            imageView.setImageResource(R.drawable.ic_document)
+            imageView.setColorFilter(imageView.context.getColor(R.color.accent))
+        }
     }
 
     inner class ListViewHolder(private val binding: ItemPdfListBinding) :

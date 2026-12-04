@@ -139,11 +139,26 @@ class LibraryRepository(context: Context) {
      * Indexes a file opened from outside (Open With / Share intent) and
      * returns its id, creating the file and settings rows if necessary.
      */
-    suspend fun importExternalPdf(uri: Uri, filename: String?, size: Long?): Long {
+    suspend fun importExternalPdf(
+        uri: Uri,
+        filename: String?,
+        size: Long?,
+        mimeType: String? = null
+    ): Long {
         val existing = documentDao.getByUri(uri.toString())
         if (existing != null) return existing.id
 
-        val fn = filename ?: uri.lastPathSegment ?: "Imported PDF"
+        val rawName = filename?.takeIf { it.isNotBlank() } ?: uri.lastPathSegment
+        val resolvedType = com.linkecosystem.linkviewer.data.model.DocumentType.fromFilenameOrUri(
+            uri.toString(),
+            mimeType,
+            rawName
+        )
+        val fn = when {
+            rawName.isNullOrBlank() -> "Imported.${resolvedType.extension}"
+            rawName.contains('.') -> rawName
+            else -> "$rawName.${resolvedType.extension}"
+        }
         val sz = size ?: 0L
         if (sz > 0) {
             val similar = documentDao.getByFilenameAndSize(fn, sz)
@@ -154,8 +169,8 @@ class LibraryRepository(context: Context) {
         val id = documentDao.upsert(
             PdfDocument(
                 uri = uri.toString(),
-                filename = filename ?: uri.lastPathSegment ?: "Imported PDF",
-                fileSize = size ?: 0L,
+                filename = fn,
+                fileSize = sz,
                 pageCount = 0,
                 dateAdded = now,
                 dateModified = now

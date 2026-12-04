@@ -28,7 +28,7 @@ class PdfRendererCore private constructor(
     private val fileDescriptor: ParcelFileDescriptor,
     private val cacheManager: CacheManager,
     private val pdfRenderer: PdfRenderer
-) {
+) : PageRendererCore {
     companion object {
         var enableDebugMetrics: Boolean = true
         const val prefetchDistance: Int = 2
@@ -108,9 +108,9 @@ class PdfRendererCore private constructor(
     private val pageDimensionCache = mutableMapOf<Int, Size>()
     private var prefetchJob: Job? = null
 
-    fun getPageCount(): Int = pageCount.get().takeIf { isRendererOpen } ?: 0
+    override fun getPageCount(): Int = pageCount.get().takeIf { isRendererOpen } ?: 0
 
-    suspend fun getBitmapFromCache(pageNo: Int): Bitmap? = cacheManager.getBitmapFromCache(pageNo)
+    override suspend fun getBitmapFromCache(pageNo: Int): Bitmap? = cacheManager.getBitmapFromCache(pageNo)
 
     private suspend fun addBitmapToMemoryCache(pageNo: Int, bitmap: Bitmap) = cacheManager.addBitmapToCache(pageNo, bitmap)
 
@@ -118,10 +118,10 @@ class PdfRendererCore private constructor(
 
     fun shouldPrefetch(): Boolean = cacheManager.shouldPrefetch()
 
-    fun renderPage(
+    override fun renderPage(
         pageNo: Int,
         bitmap: Bitmap,
-        onBitmapReady: ((success: Boolean, pageNo: Int, bitmap: Bitmap?) -> Unit)? = null
+        onBitmapReady: ((success: Boolean, pageNo: Int, bitmap: Bitmap?) -> Unit)?
     ) {
         renderPageInternal(pageNo, bitmap, replaceActive = true, onBitmapReady = onBitmapReady)
     }
@@ -286,7 +286,7 @@ class PdfRendererCore private constructor(
         }
     }
 
-    fun schedulePrefetch(currentPage: Int, width: Int, height: Int, direction: Int) {
+    override fun schedulePrefetch(currentPage: Int, width: Int, height: Int, direction: Int) {
         if (!cacheManager.shouldPrefetch()) return
         prefetchJob?.cancel()
         prefetchJob = scope.launch {
@@ -323,7 +323,7 @@ class PdfRendererCore private constructor(
         }
     }
 
-    fun getPageDimensionsAsync(pageNo: Int, callback: (Size) -> Unit) {
+    override fun getPageDimensionsAsync(pageNo: Int, callback: (Size) -> Unit) {
         pageDimensionCache[pageNo]?.let {
             callback(it)
             return
@@ -358,16 +358,16 @@ class PdfRendererCore private constructor(
             }
         }
 
-    fun cancelRender(pageNo: Int) {
+    override fun cancelRender(pageNo: Int) {
         renderJobs.remove(pageNo)?.cancel()
         renderCallbacks.remove(pageNo)
     }
 
-    fun cancelPrefetch() {
+    override fun cancelPrefetch() {
         prefetchJob?.cancel()
     }
 
-    fun closePdfRender() {
+    override fun closePdfRender() {
         if (!isRendererOpen) return
 
         Log.d(LOG_TAG, "Closing PdfRenderer and releasing resources.")

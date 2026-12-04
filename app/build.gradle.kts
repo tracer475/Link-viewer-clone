@@ -53,19 +53,6 @@ android {
             .orElse("ca-app-pub-3940256099942544~3347511713")
             .get()
         manifestPlaceholders["ADMOB_APP_ID"] = adMobAppId
-
-        ndk {
-            abiFilters.addAll(listOf("arm64-v8a"))
-        }
-    }
-
-    splits {
-        abi {
-            isEnable = true
-            reset()
-            include("arm64-v8a")
-            isUniversalApk = true
-        }
     }
 
     buildTypes {
@@ -89,6 +76,10 @@ android {
     buildFeatures {
         viewBinding = true
         buildConfig = true
+    }
+
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
     }
 }
 
@@ -127,4 +118,7 @@ dependencies {
     implementation(libs.pdfbox.android)
 
     implementation(libs.play.services.ads)
+
+    testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
 }

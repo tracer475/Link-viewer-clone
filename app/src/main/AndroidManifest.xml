@@ -64,7 +64,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
-            <!-- "Open with" handling: opening a PDF or PPTX from a file manager,
+            <!-- "Open with" handling: opening a PDF or PowerPoint from a file manager,
                  browser, email attachment, etc. routes straight to the Reader. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
@@ -76,7 +76,7 @@
                 <data android:scheme="https" />
                 <data android:mimeType="application/pdf" />
             </intent-filter>
-            
+
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -86,29 +86,35 @@
                 <data android:scheme="http" />
                 <data android:scheme="https" />
                 <data android:mimeType="application/vnd.openxmlformats-officedocument.presentationml.presentation" />
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.presentationml.slideshow" />
+                <data android:mimeType="application/vnd.ms-powerpoint" />
+                <data android:mimeType="application/mspowerpoint" />
+                <data android:mimeType="application/powerpoint" />
+                <data android:mimeType="application/x-mspowerpoint" />
+                <data android:mimeType="application/vnd.ms-powerpoint.presentation.macroEnabled.12" />
             </intent-filter>
-            
+
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:scheme="content" />
                 <data android:scheme="file" />
                 <data android:mimeType="*/*" />
+                <data android:host="*" />
                 <data android:pathPattern=".*\\.pdf" />
-                <data android:host="*" />
-            </intent-filter>
-
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:scheme="content" />
-                <data android:scheme="file" />
-                <data android:mimeType="*/*" />
+                <data android:pathPattern=".*\\.PDF" />
+                <data android:pathPattern=".*\\..*\\.pdf" />
                 <data android:pathPattern=".*\\.pptx" />
-                <data android:host="*" />
+                <data android:pathPattern=".*\\.PPTX" />
+                <data android:pathPattern=".*\\..*\\.pptx" />
+                <data android:pathPattern=".*\\.ppt" />
+                <data android:pathPattern=".*\\.PPT" />
+                <data android:pathPattern=".*\\..*\\.ppt" />
+                <data android:pathPattern=".*\\.ppsx" />
+                <data android:pathPattern=".*\\.pptm" />
             </intent-filter>
 
-            <!-- Share a PDF or PPTX into Link Viewer (WhatsApp, Files, email share sheet). -->
+            <!-- Share a PDF or PowerPoint into Link Viewer (WhatsApp, Files, email share sheet). -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -118,20 +124,23 @@
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="application/vnd.openxmlformats-officedocument.presentationml.presentation" />
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.presentationml.slideshow" />
+                <data android:mimeType="application/vnd.ms-powerpoint" />
+                <data android:mimeType="application/mspowerpoint" />
+                <data android:mimeType="application/powerpoint" />
+                <data android:mimeType="application/x-mspowerpoint" />
+                <data android:mimeType="application/vnd.ms-powerpoint.presentation.macroEnabled.12" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="*/*" />
+                <data android:host="*" />
                 <data android:pathPattern=".*\\.pdf" />
-                <data android:host="*" />
-            </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.SEND" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="*/*" />
                 <data android:pathPattern=".*\\.pptx" />
-                <data android:host="*" />
+                <data android:pathPattern=".*\\.ppt" />
+                <data android:pathPattern=".*\\.ppsx" />
+                <data android:pathPattern=".*\\.pptm" />
             </intent-filter>
         </activity>
 

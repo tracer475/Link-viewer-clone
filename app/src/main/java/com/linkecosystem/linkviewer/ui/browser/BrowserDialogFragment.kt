@@ -822,16 +822,24 @@ class BrowserDialogFragment : DialogFragment() {
         binding.downloadsList.layoutManager = LinearLayoutManager(requireContext())
         binding.downloadsList.adapter = BrDownloadAdapter(downloads,
             onOpen = { entry ->
-                // Try to open via file URI (PDFs → Reader, others → default)
                 val f = File(requireContext().getExternalFilesDir(null), "downloads/${entry.filename}")
                 if (f.exists()) {
-                    val uri = androidx.core.content.FileProvider.getUriForFile(
-                        requireContext(), "${requireContext().packageName}.fileprovider", f)
-                    val intent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
-                        setDataAndType(uri, if (entry.filename.endsWith(".pdf")) "application/pdf" else "*/*")
-                        addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    if (com.linkecosystem.linkviewer.data.model.DocumentType.isSupportedDocument(entry.filename)) {
+                        com.linkecosystem.linkviewer.ui.reader.ReaderActivity.launch(
+                            requireContext(),
+                            android.net.Uri.fromFile(f),
+                            entry.filename,
+                            com.linkecosystem.linkviewer.data.model.DocumentType.fromFilenameOrUri(entry.filename).mimeType
+                        )
+                    } else {
+                        val uri = androidx.core.content.FileProvider.getUriForFile(
+                            requireContext(), "${requireContext().packageName}.fileprovider", f)
+                        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
+                            setDataAndType(uri, "*/*")
+                            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        startActivity(intent)
                     }
-                    startActivity(intent)
                 }
             },
             onDelete = { entry ->

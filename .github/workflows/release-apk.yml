@@ -1,0 +1,120 @@
+name: Build and Release APK
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Run unit tests
+        run: gradle :app:testDebugUnitTest --no-daemon
+
+      - name: Build release APK
+        run: gradle :app:assembleRelease --no-daemon
+
+      - name: Read app version
+        id: version
+        run: |
+          VERSION_NAME=$(grep '^VERSION_NAME=' app/version.properties | cut -d= -f2 | tr -d '\r')
+          VERSION_CODE=$(grep '^VERSION_CODE=' app/version.properties | cut -d= -f2 | tr -d '\r')
+          echo "name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+
+      - name: Sign release APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          BUILD_TOOLS_DIR=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          ZIPALIGN="$BUILD_TOOLS_DIR/zipalign"
+          APKSIGNER="$BUILD_TOOLS_DIR/apksigner"
+
+          RAW_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          if [ -z "$RAW_APK" ]; then
+            echo "No release APK found!"
+            exit 1
+          fi
+
+          mkdir -p release-out
+          ALIGNED_APK="release-out/aligned.apk"
+          SIGNED_VERSIONED="release-out/LinkViewer-v${{ steps.version.outputs.name }}.apk"
+          SIGNED_LATEST="release-out/LinkViewer-latest.apk"
+
+          "$ZIPALIGN" -p -f 4 "$RAW_APK" "$ALIGNED_APK"
+
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > release-out/release.keystore
+            "$APKSIGNER" sign \
+              --ks release-out/release.keystore \
+              --ks-pass "pass:$KEYSTORE_PASSWORD" \
+              --ks-key-alias "$KEY_ALIAS" \
+              --key-pass "pass:$KEY_PASSWORD" \
+              --out "$SIGNED_VERSIONED" \
+              "$ALIGNED_APK"
+          else
+            # Fallback signing keystore so the release APK is always directly installable on Android
+            keytool -genkeypair -v \
+              -keystore release-out/fallback-release.keystore \
+              -alias linkviewer \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass android -keypass android \
+              -dname "CN=Link Viewer,O=Link Ecosystem,C=US"
+            "$APKSIGNER" sign \
+              --ks release-out/fallback-release.keystore \
+              --ks-pass pass:android \
+              --ks-key-alias linkviewer \
+              --key-pass pass:android \
+              --out "$SIGNED_VERSIONED" \
+              "$ALIGNED_APK"
+          fi
+
+          "$APKSIGNER" verify --verbose "$SIGNED_VERSIONED"
+          cp "$SIGNED_VERSIONED" "$SIGNED_LATEST"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.version.outputs.name }}-b${{ github.run_number }}
+          name: Link Viewer v${{ steps.version.outputs.name }} (Build ${{ steps.version.outputs.code }})
+          body: |
+            Automated APK release for Link Viewer **v${{ steps.version.outputs.name }}** (`versionCode` ${{ steps.version.outputs.code }}).
+
+            ### Downloads
+            - `LinkViewer-v${{ steps.version.outputs.name }}.apk` — signed universal Android APK
+            - `LinkViewer-latest.apk` — stable filename for latest release download
+
+            Commit: `${{ github.sha }}`
+          make_latest: true
+          files: |
+            release-out/LinkViewer-v${{ steps.version.outputs.name }}.apk
+            release-out/LinkViewer-latest.apk

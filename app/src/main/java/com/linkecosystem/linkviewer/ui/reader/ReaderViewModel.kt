@@ -34,7 +34,12 @@ import java.io.File
 
 sealed class LoadRequest {
     data class ById(val id: Long, val initialPage: Int? = null) : LoadRequest()
-    data class ByUri(val uri: String, val initialPage: Int? = null) : LoadRequest()
+    data class ByUri(
+        val uri: String,
+        val initialPage: Int? = null,
+        val displayName: String? = null,
+        val mimeType: String? = null
+    ) : LoadRequest()
 }
 
 data class EffectiveSettings(
@@ -62,6 +67,15 @@ class ReaderViewModel(
 
     private val _fileCache = MutableStateFlow<File?>(null)
     val fileCache: StateFlow<File?> = _fileCache.asStateFlow()
+
+    private val _powerPointRenderer = MutableStateFlow<PptxDocumentRenderer?>(null)
+    val powerPointRenderer: StateFlow<PptxDocumentRenderer?> = _powerPointRenderer.asStateFlow()
+
+    private val _documentType = MutableStateFlow(com.linkecosystem.linkviewer.data.model.DocumentType.PDF)
+    val documentType: StateFlow<com.linkecosystem.linkviewer.data.model.DocumentType> = _documentType.asStateFlow()
+
+    private val _loadError = MutableStateFlow<String?>(null)
+    val loadError: StateFlow<String?> = _loadError.asStateFlow()
 
     private var latestSettings = FileSettings(documentId = 0)
     private var saveJob: Job? = null
@@ -107,27 +121,74 @@ class ReaderViewModel(
 
     private suspend fun load() {
         try {
+            val requestMime = (request as? LoadRequest.ByUri)?.mimeType
             val (doc, initialPage) = when (request) {
                 is LoadRequest.ById -> repository.getDocument(request.id) to request.initialPage
                 is LoadRequest.ByUri -> {
                     val uri = Uri.parse(request.uri)
+                    val resolvedMime = request.mimeType
+                        ?: runCatching { repository.context.contentResolver.getType(uri) }.getOrNull()
+                    val resolvedName = request.displayName?.takeIf { it.isNotBlank() }
+                        ?: FileUtils.queryDisplayName(repository.context, uri)
                     val id = repository.importExternalPdf(
-                        uri,
-                        FileUtils.queryDisplayName(repository.context, uri),
-                        FileUtils.querySize(repository.context, uri)
+                        uri = uri,
+                        filename = resolvedName,
+                        size = FileUtils.querySize(repository.context, uri),
+                        mimeType = resolvedMime
                     )
                     repository.getDocument(id) to request.initialPage
                 }
             }
-            if (doc == null) return
+            if (doc == null) {
+                _loadError.value = repository.context.getString(com.linkecosystem.linkviewer.R.string.reader_open_failed)
+                return
+            }
 
             repository.markOpened(doc.id)
             repository.ensureFileSettings(doc.id)
 
-            val cache = FileUtils.copyToCache(repository.context, Uri.parse(doc.uri), doc.id.toString())
+            val cache = FileUtils.copyToCache(
+                repository.context,
+                Uri.parse(doc.uri),
+                doc.id.toString(),
+                doc.filename,
+                requestMime
+            )
             _document.value = doc           // set document first so the guard in updateFileSettings works
-            _fileCache.value = cache        // then emit the file (may be null if file unreadable)
-            if (cache != null) {
+            if (cache == null) {
+                _loadError.value = repository.context.getString(com.linkecosystem.linkviewer.R.string.reader_open_failed)
+                return
+            }
+
+            val detectedType = FileUtils.detectTypeFromFile(cache)
+                ?: com.linkecosystem.linkviewer.data.model.DocumentType.fromFilenameOrUri(doc.filename, requestMime)
+            _documentType.value = detectedType
+
+            if (detectedType.isPowerPoint) {
+                val pptRenderer = PptxDocumentRenderer(repository.context, cache)
+                pptRenderer.initialize()
+                if (pptRenderer.isEncrypted) {
+                    pptRenderer.close()
+                    _loadError.value = repository.context.getString(com.linkecosystem.linkviewer.R.string.ppt_encrypted_error)
+                    return
+                }
+                if (pptRenderer.pageCount <= 0) {
+                    pptRenderer.close()
+                    _loadError.value = repository.context.getString(com.linkecosystem.linkviewer.R.string.cant_open_presentation)
+                    return
+                }
+                repository.setPageCount(doc.id, pptRenderer.pageCount)
+                _outline.value = (0 until pptRenderer.pageCount).map { idx ->
+                    com.linkecosystem.linkviewer.utils.PdfContentsExtractor.OutlineEntry(
+                        title = pptRenderer.getPageTitle(idx),
+                        page = idx,
+                        level = 0
+                    )
+                }
+                _fileCache.value = cache
+                _powerPointRenderer.value = pptRenderer
+            } else {
+                _fileCache.value = cache
                 textIndex = PdfTextIndex(cache)
                 viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
                     try {
@@ -150,6 +211,7 @@ class ReaderViewModel(
             }
         } catch (t: Throwable) {
             com.linkecosystem.linkviewer.utils.AppLogger.e("ReaderViewModel.load() failed", t)
+            _loadError.value = repository.context.getString(com.linkecosystem.linkviewer.R.string.reader_open_failed)
         }
     }
 
@@ -215,8 +277,19 @@ class ReaderViewModel(
 
     // ------------------------------------------------------------------ search
 
-    fun search(query: String): List<PdfTextIndex.Match> =
-        textIndex?.search(query) ?: emptyList()
+    suspend fun search(query: String): List<PdfTextIndex.Match> {
+        val ppt = _powerPointRenderer.value
+        if (ppt != null) {
+            return ppt.search(query).map { m ->
+                val text = if (m.title.isNotBlank() && m.snippet != m.title) "${m.title}: ${m.snippet}" else m.snippet
+                PdfTextIndex.Match(page = m.pageIndex, snippet = text, matchCount = 1)
+            }
+        }
+        return textIndex?.search(query) ?: emptyList()
+    }
+
+    fun getSpeakerNotes(page: Int): String =
+        _powerPointRenderer.value?.getSpeakerNotes(page).orEmpty()
 
     fun addAnnotation(page: Int, type: String, color: Int, rectsJson: String) {
         val id = _document.value?.id ?: return
@@ -249,6 +322,11 @@ class ReaderViewModel(
     }
 
     fun repository(): LibraryRepository = repository
+
+    override fun onCleared() {
+        runCatching { _powerPointRenderer.value?.close() }
+        super.onCleared()
+    }
 
     companion object {
         fun factory(request: LoadRequest): ViewModelProvider.Factory = viewModelFactory {

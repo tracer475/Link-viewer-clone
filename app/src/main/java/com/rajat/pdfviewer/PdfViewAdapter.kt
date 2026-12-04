@@ -25,7 +25,7 @@ import kotlin.math.abs
 
 internal class PdfViewAdapter(
     private val context: Context,
-    private val renderer: PdfRendererCore,
+    private val renderer: PageRendererCore,
     private val parentView: PdfRendererView,
     private val pageSpacing: Rect,
     private val enableLoadingForPages: Boolean,
@@ -97,9 +97,11 @@ internal class PdfViewAdapter(
             updateAnnotations()
 
             scope.launch {
-                val textData = withContext(Dispatchers.IO) {
-                    parentView.pdfFile?.let { PdfTextExtractor.getPageTextData(it, position) }
-                }
+                val textData = if (parentView.isPdfDocument) {
+                    withContext(Dispatchers.IO) {
+                        parentView.pdfFile?.let { PdfTextExtractor.getPageTextData(it, position) }
+                    }
+                } else null
                 itemBinding.selectionView.pageTextData = textData
 
                 val cached = withContext(Dispatchers.IO) {
@@ -345,7 +347,7 @@ internal class PdfViewAdapter(
             // Always ensure text data is loaded for text selection
             itemBinding.selectionView.listener = selectionListener
             updateAnnotations()
-            if (itemBinding.selectionView.pageTextData == null) {
+            if (parentView.isPdfDocument && itemBinding.selectionView.pageTextData == null) {
                 scope.launch {
                     val textData = withContext(Dispatchers.IO) {
                         parentView.pdfFile?.let { PdfTextExtractor.getPageTextData(it, page) }

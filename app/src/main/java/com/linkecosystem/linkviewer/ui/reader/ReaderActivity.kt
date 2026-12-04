@@ -427,11 +427,29 @@ class ReaderActivity : AppCompatActivity() {
                     }
                 }
                 launch {
+                    viewModel.powerPointRenderer.collect { renderer ->
+                        if (isDestroyed || isFinishing) return@collect
+                        val file = viewModel.fileCache.value
+                        if (renderer != null && file != null && !pdfInitialized) {
+                            pdfInitialized = true
+                            binding.pdfView.initWithDocumentRenderer(file, renderer)
+                        }
+                    }
+                }
+                launch {
                     viewModel.fileCache.collect { file ->
                         if (isDestroyed || isFinishing) return@collect
-                        if (file != null && !pdfInitialized) {
+                        if (file != null && !viewModel.documentType.value.isPowerPoint && !pdfInitialized) {
                             pdfInitialized = true
                             binding.pdfView.initWithFile(file)
+                        }
+                    }
+                }
+                launch {
+                    viewModel.loadError.collect { err ->
+                        if (isDestroyed || isFinishing) return@collect
+                        if (err != null) {
+                            Toast.makeText(this@ReaderActivity, err, Toast.LENGTH_LONG).show()
                         }
                     }
                 }
@@ -816,6 +834,17 @@ class ReaderActivity : AppCompatActivity() {
             showThumbnailsSheet()
             popup.dismiss()
         }
+        val speakerNotesRow = popupView.findViewById<View>(R.id.action_speaker_notes)
+        speakerNotesRow.isVisible = viewModel.documentType.value.isPowerPoint
+        speakerNotesRow.setOnClickListener {
+            popup.dismiss()
+            val notes = viewModel.getSpeakerNotes(currentPage)
+            MaterialAlertDialogBuilder(this)
+                .setTitle(getString(R.string.reader_speaker_notes))
+                .setMessage(notes.ifBlank { getString(R.string.reader_no_speaker_notes) })
+                .setPositiveButton(R.string.close, null)
+                .show()
+        }
         
         val nightSwitch = popupView.findViewById<android.widget.Switch>(R.id.switch_night_mode)
         nightSwitch.isChecked = viewModel.effectiveSettings.value.colorMode == ColorMode.NIGHT
@@ -910,7 +939,7 @@ class ReaderActivity : AppCompatActivity() {
 
     private fun showThumbnailsSheet() {
         val sheet = ThumbnailsBottomSheet().apply {
-            configure(viewModel.fileCache.value, totalPages)
+            configure(viewModel.fileCache.value, totalPages, viewModel.powerPointRenderer.value)
             setListener(object : ThumbnailsBottomSheet.Listener {
                 override fun onPageClick(page: Int) {
                     binding.pdfView.jumpToPage(page, smoothScroll = true)
@@ -941,20 +970,38 @@ class ReaderActivity : AppCompatActivity() {
         dialog.show()
     }
 
+    private fun shareableUri(): android.net.Uri? {
+        val raw = viewModel.document.value?.uri ?: return viewModel.fileCache.value?.let {
+            androidx.core.content.FileProvider.getUriForFile(this, "${packageName}.fileprovider", it)
+        }
+        val parsed = android.net.Uri.parse(raw)
+        if (parsed.scheme == "file" || parsed.scheme == null) {
+            val f = viewModel.fileCache.value ?: parsed.path?.let { java.io.File(it) }
+            if (f != null && f.exists()) {
+                return runCatching {
+                    androidx.core.content.FileProvider.getUriForFile(this, "${packageName}.fileprovider", f)
+                }.getOrNull() ?: parsed
+            }
+        }
+        return parsed
+    }
+
     private fun sharePdf() {
-        val uri = android.net.Uri.parse(viewModel.document.value?.uri)
+        val uri = shareableUri() ?: return
+        val mime = viewModel.documentType.value.mimeType
         val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "application/pdf"
+            type = mime
             putExtra(Intent.EXTRA_STREAM, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        startActivity(Intent.createChooser(intent, getString(R.string.reader_share_sheet)))
+        startActivity(Intent.createChooser(intent, getString(R.string.reader_share)))
     }
 
     private fun openWith() {
-        val uri = android.net.Uri.parse(viewModel.document.value?.uri)
+        val uri = shareableUri() ?: return
+        val mime = viewModel.documentType.value.mimeType
         val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "application/pdf")
+            setDataAndType(uri, mime)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         try {
@@ -1075,6 +1122,8 @@ class ReaderActivity : AppCompatActivity() {
         private const val EXTRA_DOC_ID = "extra_doc_id"
         private const val EXTRA_URI = "extra_uri"
         private const val EXTRA_PAGE = "extra_page"
+        private const val EXTRA_DISPLAY_NAME = "extra_display_name"
+        private const val EXTRA_MIME_TYPE = "extra_mime_type"
 
         // Zoom limits per user request (10% to 500%)
         private const val MIN_ZOOM_SCALE = 0.1f
@@ -1090,8 +1139,25 @@ class ReaderActivity : AppCompatActivity() {
         }
 
         fun launch(context: Context, uri: String) {
+            launch(context, android.net.Uri.parse(uri))
+        }
+
+        fun launch(
+            context: Context,
+            uri: android.net.Uri,
+            displayName: String? = null,
+            mimeType: String? = null
+        ) {
             context.startActivity(
-                Intent(context, ReaderActivity::class.java).putExtra(EXTRA_URI, uri)
+                Intent(context, ReaderActivity::class.java).apply {
+                    if (uri.scheme == "content") {
+                        data = uri
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    putExtra(EXTRA_URI, uri.toString())
+                    if (!displayName.isNullOrBlank()) putExtra(EXTRA_DISPLAY_NAME, displayName)
+                    if (!mimeType.isNullOrBlank()) putExtra(EXTRA_MIME_TYPE, mimeType)
+                }
             )
         }
 
@@ -1103,9 +1169,11 @@ class ReaderActivity : AppCompatActivity() {
                 )
             } else {
                 LoadRequest.ByUri(
-                    intent.getStringExtra(EXTRA_URI)
+                    uri = intent.getStringExtra(EXTRA_URI)
                         ?: intent.data?.toString()
-                        ?: "content://invalid"
+                        ?: "content://invalid",
+                    displayName = intent.getStringExtra(EXTRA_DISPLAY_NAME),
+                    mimeType = intent.getStringExtra(EXTRA_MIME_TYPE) ?: intent.type
                 )
             }
         }

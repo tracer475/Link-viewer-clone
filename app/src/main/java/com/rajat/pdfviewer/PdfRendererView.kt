@@ -49,7 +49,9 @@ class PdfRendererView @JvmOverloads constructor(
 
     // region Core rendering
     var pdfFile: File? = null
-    private lateinit var pdfRendererCore: PdfRendererCore
+    var isPdfDocument: Boolean = true
+        private set
+    private lateinit var pdfRendererCore: PageRendererCore
     private lateinit var pdfViewAdapter: PdfViewAdapter
     private var pdfRendererCoreInitialised = false
     private var cacheStrategy: CacheStrategy = CacheStrategy.MAXIMIZE_PERFORMANCE
@@ -136,7 +138,38 @@ class PdfRendererView @JvmOverloads constructor(
      * @param cacheStrategy Cache strategy to apply.
      */
     fun initWithFile(file: File, cacheStrategy: CacheStrategy = CacheStrategy.MAXIMIZE_PERFORMANCE) {
+        isPdfDocument = true
         initWithFileInternal(file, cacheStrategy, null, null)
+    }
+
+    /**
+     * Initializes the viewer with a [com.linkecosystem.linkviewer.ui.reader.DocumentRenderer]
+     * (e.g. PowerPoint slides) using the same zoom/scroll/cache RecyclerView pipeline.
+     */
+    fun initWithDocumentRenderer(
+        file: File,
+        documentRenderer: com.linkecosystem.linkviewer.ui.reader.DocumentRenderer,
+        cacheStrategy: CacheStrategy = CacheStrategy.MAXIMIZE_PERFORMANCE
+    ) {
+        this.isPdfDocument = documentRenderer.documentType == com.linkecosystem.linkviewer.data.model.DocumentType.PDF
+        this.cacheStrategy = cacheStrategy
+        this.pdfFile = file
+        val cacheIdentifier = CacheHelper.getCacheKey("${file.absolutePath}_${file.lastModified()}")
+
+        statusListener?.onPdfRenderStart()
+        viewScope.launch {
+            try {
+                val renderer = DocumentRendererCore.create(context, documentRenderer, cacheIdentifier, cacheStrategy)
+                withContext(Dispatchers.Main) {
+                    initializeRenderer(renderer, null)
+                    statusListener?.onPdfLoadSuccess(file.absolutePath)
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    statusListener?.onError(e)
+                }
+            }
+        }
     }
 
     private fun initWithFileInternal(
@@ -178,6 +211,7 @@ class PdfRendererView @JvmOverloads constructor(
      * @param uri The Uri to the PDF file.
      */
     fun initWithUri(uri: Uri) {
+        isPdfDocument = true
         val cacheIdentifier = CacheHelper.getCacheKey(uri.toString())
 
         statusListener?.onPdfRenderStart()
@@ -204,7 +238,7 @@ class PdfRendererView @JvmOverloads constructor(
     }
 
     private fun initializeRenderer(
-        renderer: PdfRendererCore,
+        renderer: PageRendererCore,
         documentCleanupAction: (() -> Unit)?
     ) {
         // If re-initializing, clear old views & adapter

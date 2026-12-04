@@ -193,5 +193,8 @@
     <string name="reader_page_progress">%1$d/%2$d · %3$d%%</string>
     <string name="cd_contents">Contents</string>
     <string name="cant_open_presentation">Can\'t open this presentation</string>
+    <string name="ppt_encrypted_error">This PowerPoint presentation is password-protected and cannot be opened.</string>
+    <string name="reader_speaker_notes">Speaker notes</string>
+    <string name="reader_no_speaker_notes">No speaker notes on this slide.</string>
     <string name="cd_back">Back</string>
 </resources>

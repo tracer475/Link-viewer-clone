@@ -63,17 +63,17 @@ class FileExplorerAdapter(
             binding.fileMetadata.text = "$sizeStr · Modified $dateStr"
             
             val lowerName = file.file.name.lowercase()
-            val isPdf = lowerName.endsWith(".pdf")
-            val isPptx = lowerName.endsWith(".pptx")
-            val isSupported = isPdf || isPptx
+            val docType = com.linkecosystem.linkviewer.data.model.DocumentType.fromFilenameOrUri(lowerName)
+            val isSupported = com.linkecosystem.linkviewer.data.model.DocumentType.isSupportedDocument(lowerName)
+            val isPowerPoint = docType.isPowerPoint
 
             val iconView = binding.root.findViewById<android.widget.ImageView>(com.linkecosystem.linkviewer.R.id.file_icon)
             if (isSupported) {
                 binding.root.alpha = 1.0f
                 binding.root.isClickable = true
                 binding.radioButton.isEnabled = true
-                
-                if (isPptx) {
+
+                if (isPowerPoint) {
                     iconView?.setImageResource(com.linkecosystem.linkviewer.R.drawable.ic_pptx_redesigned)
                     iconView?.clearColorFilter()
                 } else {

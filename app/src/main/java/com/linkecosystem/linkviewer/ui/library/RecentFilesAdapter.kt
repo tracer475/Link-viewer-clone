@@ -45,19 +45,37 @@ class RecentFilesAdapter(
         private val root = view.findViewById<View>(R.id.row_root)
         private val cb = view.findViewById<ImageView>(R.id.cb)
         private val pdfBadge = view.findViewById<TextView>(R.id.pdf_badge)
+        private val docTypeIcon = view.findViewById<ImageView>(R.id.doc_type_icon)
+        private val docTypeLabel = view.findViewById<TextView>(R.id.doc_type_label)
         private val filename = view.findViewById<TextView>(R.id.row_fname)
         private val fmeta = view.findViewById<TextView>(R.id.row_fmeta)
         private val kebab = view.findViewById<View>(R.id.kebab)
 
         fun bind(doc: PdfDocument) {
             filename.text = doc.filename
-            
+
+            val docType = com.linkecosystem.linkviewer.data.model.DocumentType.fromFilenameOrUri(doc.filename)
+            if (docType.isPowerPoint) {
+                docTypeIcon?.setImageResource(R.drawable.ic_pptx_mark)
+                docTypeLabel?.text = docType.label
+                docTypeLabel?.setBackgroundColor(0xFFFF6600.toInt())
+                pdfBadge.setBackgroundResource(R.drawable.bg_pptx_badge)
+                pdfBadge.setTextColor(0xFFFF6600.toInt())
+            } else {
+                docTypeIcon?.setImageResource(R.drawable.ic_pdf_mark)
+                docTypeLabel?.text = "PDF"
+                docTypeLabel?.setBackgroundColor(0xFFE5342B.toInt())
+                pdfBadge.setBackgroundResource(R.drawable.bg_pdf_badge)
+                pdfBadge.setTextColor(0xFFE5342B.toInt())
+            }
+
             val pages = if (doc.pageCount > 0) "${doc.pageCount}" else "?"
             pdfBadge.text = pages
-            
+
+            val unit = if (docType.isPowerPoint) "slides" else "pg"
             val format = SimpleDateFormat("MMM d", Locale.getDefault())
             val openedStr = if (doc.lastOpened > 0) "opened ${format.format(Date(doc.lastOpened))}" else ""
-            fmeta.text = "$pages pg" + (if (openedStr.isNotEmpty()) " · $openedStr" else "")
+            fmeta.text = "$pages $unit" + (if (openedStr.isNotEmpty()) " · $openedStr" else "")
 
             val isSelected = selectedIds.contains(doc.id)
             if (isSelected) {

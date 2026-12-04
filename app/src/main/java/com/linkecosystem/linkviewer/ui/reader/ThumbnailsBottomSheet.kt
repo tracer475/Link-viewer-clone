@@ -31,6 +31,7 @@ class ThumbnailsBottomSheet : BottomSheetDialogFragment() {
 
     private var file: File? = null
     private var pageCount = 0
+    private var documentRenderer: DocumentRenderer? = null
 
     fun setListener(listener: Listener) {
         this.listener = listener
@@ -56,19 +57,28 @@ class ThumbnailsBottomSheet : BottomSheetDialogFragment() {
         renderAllPages()
     }
 
-    fun configure(file: File?, pageCount: Int) {
+    fun configure(file: File?, pageCount: Int, renderer: DocumentRenderer? = null) {
         this.file = file
         this.pageCount = pageCount
+        this.documentRenderer = renderer
     }
 
     private fun renderAllPages() {
-        val f = file ?: return
+        val f = file
+        val renderer = documentRenderer
+        if (f == null && renderer == null) return
         if (pageCount <= 0) return
         for (i in 0 until pageCount) {
             val page = i
             scope.launch {
                 val bitmap = withContext(Dispatchers.IO) {
-                    ThumbnailUtils.renderPageBitmap(f, page, 260)
+                    if (renderer != null) {
+                        val h = 260
+                        val w = (h * renderer.aspectRatio).toInt().coerceAtLeast(1)
+                        renderer.renderPage(page, w, h)
+                    } else if (f != null) {
+                        ThumbnailUtils.renderPageBitmap(f, page, 260)
+                    } else null
                 }
                 bitmap?.let { adapter.putPageBitmap(page, it) }
             }

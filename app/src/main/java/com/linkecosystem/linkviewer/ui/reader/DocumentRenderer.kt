@@ -7,17 +7,88 @@ import android.graphics.Bitmap
  */
 enum class DocumentType(val mimeType: String, val extension: String, val label: String) {
     PDF("application/pdf", "pdf", "PDF"),
-    PPTX("application/vnd.openxmlformats-officedocument.presentationml.presentation", "pptx", "PPT");
+    PPTX("application/vnd.openxmlformats-officedocument.presentationml.presentation", "pptx", "PPTX"),
+    PPT("application/vnd.ms-powerpoint", "ppt", "PPT");
+
+    val isPowerPoint: Boolean
+        get() = this == PPTX || this == PPT
 
     companion object {
-        fun fromFilenameOrUri(filenameOrUri: String, mimeType: String? = null): DocumentType {
-            if (mimeType != null) {
-                if (mimeType.equals("application/pdf", ignoreCase = true)) return PDF
-                if (mimeType.equals("application/vnd.openxmlformats-officedocument.presentationml.presentation", ignoreCase = true) ||
-                    mimeType.equals("application/vnd.ms-powerpoint", ignoreCase = true)) return PPTX
+        private val PPTX_EXTENSIONS = setOf(".pptx", ".pptm", ".ppsx", ".potx")
+        private val PPT_EXTENSIONS = setOf(".ppt", ".pps", ".pot")
+
+        private val PPTX_MIMES = setOf(
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            "application/vnd.openxmlformats-officedocument.presentationml.slideshow",
+            "application/vnd.openxmlformats-officedocument.presentationml.template",
+            "application/vnd.ms-powerpoint.presentation.macroenabled.12",
+            "application/vnd.ms-powerpoint.slideshow.macroenabled.12"
+        )
+
+        private val PPT_MIMES = setOf(
+            "application/vnd.ms-powerpoint",
+            "application/mspowerpoint",
+            "application/powerpoint",
+            "application/x-mspowerpoint"
+        )
+
+        fun fromFilenameOrUri(
+            filenameOrUri: String,
+            mimeType: String? = null,
+            displayName: String? = null
+        ): DocumentType {
+            val mime = mimeType?.substringBefore(';')?.trim()?.lowercase()
+            if (mime != null) {
+                if (mime == "application/pdf") return PDF
+                if (mime in PPTX_MIMES || mime.contains("presentationml")) return PPTX
+                if (mime in PPT_MIMES || mime.contains("ms-powerpoint")) return PPT
             }
-            val lower = filenameOrUri.lowercase()
-            return if (lower.endsWith(".pptx")) PPTX else PDF
+
+            for (candidate in listOfNotNull(displayName, filenameOrUri)) {
+                val lower = candidate.substringBefore('?').substringBefore('#').lowercase()
+                if (PPTX_EXTENSIONS.any { lower.endsWith(it) }) return PPTX
+                if (PPT_EXTENSIONS.any { lower.endsWith(it) }) return PPT
+                if (lower.endsWith(".pdf")) return PDF
+            }
+            return PDF
+        }
+
+        fun isSupportedDocument(
+            filenameOrUri: String,
+            mimeType: String? = null,
+            displayName: String? = null
+        ): Boolean {
+            val mime = mimeType?.substringBefore(';')?.trim()?.lowercase()
+            if (mime != null) {
+                if (mime == "application/pdf" || mime in PPTX_MIMES || mime in PPT_MIMES ||
+                    mime.contains("presentationml") || mime.contains("ms-powerpoint")
+                ) {
+                    return true
+                }
+            }
+            for (candidate in listOfNotNull(displayName, filenameOrUri)) {
+                val lower = candidate.substringBefore('?').substringBefore('#').lowercase()
+                if (lower.endsWith(".pdf") ||
+                    PPTX_EXTENSIONS.any { lower.endsWith(it) } ||
+                    PPT_EXTENSIONS.any { lower.endsWith(it) }
+                ) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        fun extensionFor(
+            filenameOrUri: String,
+            mimeType: String? = null,
+            displayName: String? = null
+        ): String {
+            for (candidate in listOfNotNull(displayName, filenameOrUri)) {
+                val clean = candidate.substringBefore('?').substringBefore('#').lowercase()
+                val match = (PPTX_EXTENSIONS + PPT_EXTENSIONS + ".pdf").firstOrNull { clean.endsWith(it) }
+                if (match != null) return match.removePrefix(".")
+            }
+            return fromFilenameOrUri(filenameOrUri, mimeType, displayName).extension
         }
     }
 }

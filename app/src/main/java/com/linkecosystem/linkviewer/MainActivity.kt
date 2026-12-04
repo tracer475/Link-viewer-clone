@@ -3,8 +3,9 @@ package com.linkecosystem.linkviewer
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.net.toUri
+import androidx.core.content.IntentCompat
 import androidx.drawerlayout.widget.DrawerLayout
 import androidx.navigation.fragment.NavHostFragment
 import androidx.navigation.ui.AppBarConfiguration
@@ -12,9 +13,11 @@ import androidx.navigation.ui.navigateUp
 import androidx.navigation.ui.setupActionBarWithNavController
 import androidx.navigation.ui.setupWithNavController
 import com.linkecosystem.linkviewer.ads.Ads
+import com.linkecosystem.linkviewer.data.model.DocumentType
 import com.linkecosystem.linkviewer.databinding.ActivityMainBinding
 import com.linkecosystem.linkviewer.ui.reader.ReaderActivity
 import com.linkecosystem.linkviewer.utils.AppLogger
+import com.linkecosystem.linkviewer.utils.FileUtils
 
 class MainActivity : AppCompatActivity() {
 
@@ -168,23 +171,36 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * Handles ACTION_VIEW / ACTION_SEND for application/pdf, routing directly
-     * into the Reader and indexing the file into the Library + Recent files.
+     * Handles ACTION_VIEW / ACTION_SEND for PDF and PowerPoint documents,
+     * routing directly into the Reader and indexing the file into the Library + Recent files.
      */
     private fun handleExternalPdfIntent(intent: Intent?) {
         intent ?: return
         val action = intent.action
         val uri: Uri? = when (action) {
             Intent.ACTION_VIEW -> intent.data
-            Intent.ACTION_SEND -> intent.getParcelableExtra(Intent.EXTRA_STREAM)
+            Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
             else -> null
         }
-        if (uri != null && action != null) {
-            val isPdf = intent.type == "application/pdf" ||
-                uri.toString().lowercase().endsWith(".pdf")
-            if (isPdf) {
-                ReaderActivity.launch(this, uri.toString())
-            }
+        if (uri == null || action == null) return
+
+        val scheme = uri.scheme?.lowercase()
+        if (scheme == "http" || scheme == "https") {
+            openBrowser(uri.toString())
+            return
+        }
+
+        val mimeType = intent.type ?: runCatching { contentResolver.getType(uri) }.getOrNull()
+        val displayName = FileUtils.queryDisplayName(this, uri)
+        val isKnownDoc = DocumentType.isSupportedDocument(uri.toString(), mimeType, displayName)
+        val sniffedType = if (!isKnownDoc) FileUtils.sniffDocumentType(this, uri) else null
+
+        if (isKnownDoc || sniffedType != null) {
+            val effectiveMime = mimeType?.takeIf { it != "*/*" && it != "application/octet-stream" }
+                ?: sniffedType?.mimeType
+            ReaderActivity.launch(this, uri, displayName, effectiveMime)
+        } else {
+            Toast.makeText(this, R.string.reader_open_failed, Toast.LENGTH_SHORT).show()
         }
     }
     override fun onSaveInstanceState(outState: Bundle) {

@@ -6,104 +6,75 @@ import android.graphics.Bitmap
 import android.util.Log
 import com.linkecosystem.linkviewer.data.model.DocumentSearchMatch
 import com.linkecosystem.linkviewer.data.model.DocumentType
-import com.linkecosystem.linkviewer.utils.PptxMetadataExtractor
+import com.linkecosystem.linkviewer.utils.FileUtils
+import com.linkecosystem.linkviewer.utils.ppt.LegacyPptParser
+import com.linkecosystem.linkviewer.utils.ppt.ParsedPresentation
+import com.linkecosystem.linkviewer.utils.ppt.PowerPointCanvasRenderer
+import com.linkecosystem.linkviewer.utils.ppt.PptxParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import org.libreoffice.kit.DirectBufferAllocator
-import org.libreoffice.kit.Document
-import org.libreoffice.kit.LibreOfficeKit
-import org.libreoffice.kit.Office
 import java.io.File
-import java.nio.ByteBuffer
 
 /**
- * PowerPoint (.pptx) implementation of DocumentRenderer backed by LibreOfficeKit (LOK).
+ * Pure-Android PowerPoint (.pptx, .pptm, .ppsx, .ppt, .pps) implementation of [DocumentRenderer].
+ * Parses OpenXML or legacy OLE2 binary presentations and renders slides natively to [Bitmap] via [PowerPointCanvasRenderer].
  */
 class PptxDocumentRenderer(
     private val context: Context,
     private val file: File
 ) : DocumentRenderer {
 
-    override val documentType: DocumentType = DocumentType.PPTX
-
-    private var office: Office? = null
-    private var lokDoc: Document? = null
-    private var slideInfos: List<PptxMetadataExtractor.SlideInfo> = emptyList()
-
-    private var cachedWidth: Long = 1920L
-    private var cachedHeight: Long = 1080L
-    private var cachedParts: Int = 0
-
-    // Mutex to serialize access to LOK calls because LOK document operations are not thread-safe
-    private val lokMutex = Mutex()
-
-    companion object {
-        private const val TAG = "PptxDocumentRenderer"
-        private val initMutex = Mutex()
-        private var isLokInitialized = false
-
-        suspend fun ensureInitialized(activity: Activity) = withContext(Dispatchers.IO) {
-            initMutex.withLock {
-                if (!isLokInitialized) {
-                    try {
-                        LibreOfficeKit.init(activity)
-                        isLokInitialized = true
-                        Log.i(TAG, "LibreOfficeKit successfully initialized.")
-                    } catch (e: Throwable) {
-                        Log.e(TAG, "Failed to initialize LibreOfficeKit", e)
-                        throw e
-                    }
-                }
-            }
+    override val documentType: DocumentType = run {
+        val sniffed = FileUtils.detectTypeFromFile(file)
+        when {
+            sniffed != null && sniffed.isPowerPoint -> sniffed
+            else -> DocumentType.fromFilenameOrUri(file.name)
         }
     }
 
-    suspend fun initialize(activity: Activity? = null) = withContext(Dispatchers.IO) {
-        if (activity != null) {
-            ensureInitialized(activity)
-        }
-        
-        // 1. Fast XML metadata extraction
-        slideInfos = PptxMetadataExtractor.extract(file)
+    private var presentation: ParsedPresentation? = null
+    private var canvasRenderer: PowerPointCanvasRenderer? = null
+    private val renderMutex = Mutex()
 
-        // 2. Load via LibreOfficeKit
-        lokMutex.withLock {
+    var isEncrypted: Boolean = false
+        private set
+
+    companion object {
+        private const val TAG = "PptxDocumentRenderer"
+    }
+
+    suspend fun initialize(@Suppress("UNUSED_PARAMETER") activity: Activity? = null) = withContext(Dispatchers.IO) {
+        renderMutex.withLock {
+            if (presentation != null) return@withLock
             try {
-                val handle = LibreOfficeKit.getLibreOfficeKitHandle()
-                if (handle != null) {
-                    val off = Office(handle)
-                    office = off
-                    val doc = off.documentLoad(file.absolutePath)
-                    if (doc != null) {
-                        doc.initializeForRendering()
-                        lokDoc = doc
-                        cachedParts = doc.parts
-                        cachedWidth = doc.documentWidth.takeIf { it > 0 } ?: 1920L
-                        cachedHeight = doc.documentHeight.takeIf { it > 0 } ?: 1080L
-                    } else {
-                        Log.e(TAG, "LOK failed to load document: " + off.error)
-                    }
+                val sniffed = FileUtils.detectTypeFromFile(file)
+                val parsed = when {
+                    sniffed == DocumentType.PPT -> LegacyPptParser.parse(file)
+                    sniffed == DocumentType.PPTX -> PptxParser.parse(file)
+                    file.name.lowercase().endsWith(".ppt") || file.name.lowercase().endsWith(".pps") ->
+                        LegacyPptParser.parse(file)
+                    else -> PptxParser.parse(file)
                 }
+                isEncrypted = parsed.isEncrypted
+                presentation = parsed
+                canvasRenderer = PowerPointCanvasRenderer(parsed)
+                Log.i(TAG, "Loaded PowerPoint (${parsed.slides.size} slides, encrypted=$isEncrypted): ${file.name}")
             } catch (e: Throwable) {
-                Log.e(TAG, "Error opening presentation with LOK", e)
+                Log.e(TAG, "Error loading PowerPoint: ${file.name}", e)
             }
-        }
-
-        if (cachedParts <= 0 && slideInfos.isNotEmpty()) {
-            cachedParts = slideInfos.size
         }
     }
 
     override val pageCount: Int
-        get() = if (cachedParts > 0) cachedParts else slideInfos.size
+        get() = presentation?.slides?.size ?: 0
 
     override val aspectRatio: Float
         get() {
-            val w = cachedWidth.toFloat()
-            val h = cachedHeight.toFloat()
-            return if (h > 0) w / h else 1.777f
+            val p = presentation ?: return 16f / 9f
+            val h = p.slideHeightPt
+            return if (h > 0f) p.slideWidthPt / h else 16f / 9f
         }
 
     override val aspectRatioString: String
@@ -112,100 +83,84 @@ class PptxDocumentRenderer(
             return when {
                 ratio in 1.70f..1.85f -> "16:9"
                 ratio in 1.55f..1.68f -> "16:10"
-                ratio in 1.30f..1.40f -> "4:3"
+                ratio in 1.28f..1.40f -> "4:3"
                 ratio in 0.95f..1.05f -> "1:1"
                 else -> String.format("%.2f:1", ratio)
             }
         }
 
     override val documentWidth: Long
-        get() = cachedWidth
+        get() = presentation?.slideWidthPt?.toLong()?.coerceAtLeast(1L) ?: 960L
 
     override val documentHeight: Long
-        get() = cachedHeight
+        get() = presentation?.slideHeightPt?.toLong()?.coerceAtLeast(1L) ?: 540L
 
     override fun getPageTitle(pageIndex: Int): String {
-        return if (pageIndex in slideInfos.indices) {
-            slideInfos[pageIndex].title
-        } else {
-            "Slide ${pageIndex + 1}"
-        }
+        val slide = presentation?.slides?.getOrNull(pageIndex)
+        return slide?.title ?: "Slide ${pageIndex + 1}"
     }
 
     override fun getSpeakerNotes(pageIndex: Int): String {
-        return if (pageIndex in slideInfos.indices) {
-            slideInfos[pageIndex].speakerNotes
-        } else {
-            ""
-        }
+        return presentation?.slides?.getOrNull(pageIndex)?.speakerNotes.orEmpty()
     }
 
-    override suspend fun renderPage(pageIndex: Int, targetWidth: Int, targetHeight: Int): Bitmap? = withContext(Dispatchers.IO) {
-        val doc = lokDoc ?: return@withContext null
-        if (pageIndex < 0 || pageIndex >= pageCount) return@withContext null
-        if (targetWidth <= 0 || targetHeight <= 0) return@withContext null
-
-        lokMutex.withLock {
-            try {
-                // Set the slide part
-                doc.setPart(pageIndex)
-                val widthTwips = doc.documentWidth.toInt()
-                val heightTwips = doc.documentHeight.toInt()
-
-                // RGBA buffer: width * height * 4 bytes
-                val bufferSize = targetWidth * targetHeight * 4
-                val buffer: ByteBuffer = DirectBufferAllocator.guardedAllocate(bufferSize)
-                    ?: return@withLock null
-
-                doc.paintTile(buffer, targetWidth, targetHeight, 0, 0, widthTwips, heightTwips)
-                buffer.rewind()
-
-                val bitmap = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
-                bitmap.copyPixelsFromBuffer(buffer)
-                return@withLock bitmap
-            } catch (e: Throwable) {
-                Log.e(TAG, "Error rendering slide $pageIndex", e)
-                return@withLock null
+    override suspend fun renderPage(pageIndex: Int, targetWidth: Int, targetHeight: Int): Bitmap? =
+        withContext(Dispatchers.IO) {
+            if (pageIndex < 0 || pageIndex >= pageCount) return@withContext null
+            if (targetWidth <= 0 || targetHeight <= 0) return@withContext null
+            renderMutex.withLock {
+                val renderer = canvasRenderer ?: return@withLock null
+                try {
+                    renderer.renderSlideToBitmap(pageIndex, targetWidth, targetHeight)
+                } catch (e: Throwable) {
+                    Log.e(TAG, "Error rendering slide $pageIndex", e)
+                    null
+                }
             }
         }
-    }
 
     override suspend fun search(query: String): List<DocumentSearchMatch> = withContext(Dispatchers.IO) {
         val q = query.trim()
+        val slides = presentation?.slides ?: return@withContext emptyList()
         if (q.isEmpty()) return@withContext emptyList()
 
         val titleMatches = mutableListOf<DocumentSearchMatch>()
         val bodyMatches = mutableListOf<DocumentSearchMatch>()
 
-        for (info in slideInfos) {
-            val titleHasMatch = info.title.contains(q, ignoreCase = true)
-            val bodyHasMatch = info.bodyText.contains(q, ignoreCase = true)
+        for (slide in slides) {
+            val titleHasMatch = slide.title.contains(q, ignoreCase = true)
+            val combinedBody = buildString {
+                if (slide.bodyText.isNotBlank()) append(slide.bodyText)
+                if (slide.speakerNotes.isNotBlank()) {
+                    if (isNotEmpty()) append('\n')
+                    append(slide.speakerNotes)
+                }
+            }
+            val bodyHasMatch = combinedBody.contains(q, ignoreCase = true)
 
             if (titleHasMatch) {
-                val snippet = if (bodyHasMatch) createSnippet(info.bodyText, q) else info.title
+                val snippet = if (bodyHasMatch) createSnippet(combinedBody, q) else slide.title
                 titleMatches.add(
                     DocumentSearchMatch(
-                        pageIndex = info.slideIndex,
-                        title = info.title,
+                        pageIndex = slide.index,
+                        title = slide.title,
                         snippet = snippet,
                         isTitleMatch = true
                     )
                 )
             } else if (bodyHasMatch) {
-                val snippet = createSnippet(info.bodyText, q)
                 bodyMatches.add(
                     DocumentSearchMatch(
-                        pageIndex = info.slideIndex,
-                        title = info.title,
-                        snippet = snippet,
+                        pageIndex = slide.index,
+                        title = slide.title,
+                        snippet = createSnippet(combinedBody, q),
                         isTitleMatch = false
                     )
                 )
             }
         }
 
-        // Section 6.5 spec order: "slides whose title matches first, then slides whose body matches, each in slide order."
-        return@withContext titleMatches + bodyMatches
+        titleMatches + bodyMatches
     }
 
     private fun createSnippet(text: String, query: String): String {
@@ -220,26 +175,15 @@ class PptxDocumentRenderer(
     }
 
     override suspend fun exportToPdf(targetPdfPath: String): Boolean = withContext(Dispatchers.IO) {
-        val doc = lokDoc ?: return@withContext false
-        lokMutex.withLock {
-            try {
-                // saveAs(url, format, options)
-                doc.saveAs(targetPdfPath, "pdf", null)
-                return@withLock File(targetPdfPath).exists()
-            } catch (e: Throwable) {
-                Log.e(TAG, "Error exporting presentation to PDF", e)
-                return@withLock false
-            }
+        renderMutex.withLock {
+            canvasRenderer?.exportToPdf(targetPdfPath) ?: false
         }
     }
 
     override fun close() {
-        try {
-            lokDoc?.destroy()
-        } catch (e: Exception) {
-            Log.e(TAG, "Error destroying lokDoc", e)
-        }
-        lokDoc = null
-        office = null
+        runCatching { canvasRenderer?.close() }
+        runCatching { presentation?.imageResolver?.close() }
+        canvasRenderer = null
+        presentation = null
     }
 }
