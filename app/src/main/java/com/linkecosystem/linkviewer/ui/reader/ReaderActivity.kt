@@ -980,7 +980,7 @@ class ReaderActivity : AppCompatActivity() {
             if (f != null && f.exists()) {
                 return runCatching {
                     androidx.core.content.FileProvider.getUriForFile(this, "${packageName}.fileprovider", f)
-                }.getOrNull() ?: parsed
+                }.getOrNull()
             }
         }
         return parsed

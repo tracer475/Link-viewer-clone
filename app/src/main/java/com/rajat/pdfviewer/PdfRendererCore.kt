@@ -13,7 +13,6 @@ import com.rajat.pdfviewer.util.CacheStrategy
 import com.rajat.pdfviewer.util.CommonUtils
 import kotlinx.coroutines.*
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
@@ -90,8 +89,10 @@ class PdfRendererCore private constructor(
         private const val METRICS_TAG = "PdfRendererCore_Metrics"
     }
 
+    @Volatile
     private var isRendererOpen = true
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val closeScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val renderLock = Mutex()
     private val pageCount = AtomicInteger(pdfRenderer.pageCount)
 
@@ -369,18 +370,18 @@ class PdfRendererCore private constructor(
 
     override fun closePdfRender() {
         if (!isRendererOpen) return
+        isRendererOpen = false
 
         Log.d(LOG_TAG, "Closing PdfRenderer and releasing resources.")
 
         scope.coroutineContext.cancelChildren()
 
-        runBlocking {
+        // Do NOT runBlocking here: closePdfRender() is normally called from the
+        // main thread (Activity.onDestroy). Blocking it while a native render is
+        // in flight can cause an ANR. Acquire the render lock on a background
+        // thread instead, then release the native objects.
+        closeScope.launch {
             renderLock.withLock {
-                if (!isRendererOpen) return@withLock
-
-                // Flip the guard before closing native objects so any pending work bails out.
-                isRendererOpen = false
-
                 runCatching { pdfRenderer.close() }
                     .onFailure { Log.e(LOG_TAG, "Error closing PdfRenderer: ${it.message}", it) }
 

@@ -4,7 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.util.Log
 import android.util.Size
-import com.linkecosystem.linkviewer.ui.reader.DocumentRenderer
+import com.linkecosystem.linkviewer.data.model.DocumentRenderer
 import com.rajat.pdfviewer.util.CacheManager
 import com.rajat.pdfviewer.util.CacheStrategy
 import kotlinx.coroutines.CoroutineScope
@@ -15,6 +15,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -31,7 +33,9 @@ class DocumentRendererCore private constructor(
 ) : PageRendererCore {
 
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val closeScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val renderStateLock = Any()
+    private val renderMutex = Mutex()
     private val renderJobs = ConcurrentHashMap<Int, Job>()
     private val renderCallbacks = ConcurrentHashMap<Int, CopyOnWriteArrayList<(Boolean, Int, Bitmap?) -> Unit>>()
     private var prefetchJob: Job? = null
@@ -87,7 +91,9 @@ class DocumentRendererCore private constructor(
                             var rendered: Bitmap? = null
                             try {
                                 if (isOpen) {
-                                    rendered = documentRenderer.renderPage(pageNo, targetWidth, targetHeight)
+                                    rendered = renderMutex.withLock {
+                                        documentRenderer.renderPage(pageNo, targetWidth, targetHeight)
+                                    }
                                     if (rendered != null) {
                                         cacheManager.addBitmapToCache(pageNo, rendered)
                                         success = true
@@ -176,7 +182,13 @@ class DocumentRendererCore private constructor(
         if (!isOpen) return
         isOpen = false
         scope.coroutineContext.cancelChildren()
-        runCatching { documentRenderer.close() }
+        // Closing the document renderer can be expensive; never block the
+        // caller's thread (usually the main thread in onDestroy).
+        closeScope.launch {
+            renderMutex.withLock {
+                runCatching { documentRenderer.close() }
+            }
+        }
     }
 
     private sealed interface Decision {

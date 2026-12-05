@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.graphics.Bitmap
 import android.util.Log
+import com.linkecosystem.linkviewer.data.model.DocumentRenderer
 import com.linkecosystem.linkviewer.data.model.DocumentSearchMatch
 import com.linkecosystem.linkviewer.data.model.DocumentType
 import com.linkecosystem.linkviewer.utils.FileUtils

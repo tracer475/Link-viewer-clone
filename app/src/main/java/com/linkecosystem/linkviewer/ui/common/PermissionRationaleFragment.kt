@@ -1,5 +1,6 @@
 package com.linkecosystem.linkviewer.ui.common
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -32,8 +33,23 @@ class PermissionRationaleFragment : Fragment() {
         }
 
     private val openDocumentLauncher =
-        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        registerForActivityResult(
+            object : ActivityResultContracts.OpenDocument() {
+                override fun createIntent(context: Context, input: Array<String>): Intent {
+                    return super.createIntent(context, input).addFlags(
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                            Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                    )
+                }
+            }
+        ) { uri ->
             if (uri != null) {
+                runCatching {
+                    requireContext().contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                }
                 com.linkecosystem.linkviewer.ui.reader.ReaderActivity.launch(requireContext(), uri.toString())
                 findNavController().popBackStack()
             }

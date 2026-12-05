@@ -16,6 +16,9 @@
     -->
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
 
+    <!-- Requested by the file explorer for download-complete notifications. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <!--
         Optional broad "All files access" on API 33+ so the MediaStore scan can
         find PDFs owned by other apps (email attachments, downloads, etc.).

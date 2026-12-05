@@ -45,6 +45,46 @@ object FileUtils {
     }
 
     /**
+     * Last-modified timestamp (ms) when the provider exposes one. Used to
+     * invalidate a cached copy if the source document changed in place.
+     */
+    private fun queryLastModified(context: Context, uri: Uri): Long? {
+        if (uri.scheme == "file" || uri.scheme == null) {
+            return File(uri.path.orEmpty()).lastModified().takeIf { it > 0L }
+        }
+        val candidates = listOf(
+            android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+            android.provider.MediaStore.MediaColumns.DATE_MODIFIED
+        )
+        for (column in candidates) {
+            try {
+                context.contentResolver.query(uri, arrayOf(column), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) {
+                        val idx = c.getColumnIndex(column)
+                        if (idx >= 0 && !c.isNull(idx)) {
+                            val value = c.getLong(idx)
+                            return if (column == android.provider.MediaStore.MediaColumns.DATE_MODIFIED) {
+                                value * 1000L
+                            } else {
+                                value
+                            }
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                // Try the next provider column.
+            }
+        }
+        return null
+    }
+
+    private fun sourceStamp(context: Context, uri: Uri): String {
+        val size = querySize(context, uri) ?: -1L
+        val modified = queryLastModified(context, uri) ?: -1L
+        return "$size:$modified"
+    }
+
+    /**
      * Sniffs the file header magic bytes from a URI or local file to detect
      * PDF, PPTX (ZIP/OpenXML), or legacy PPT (OLE2).
      */
@@ -133,8 +173,25 @@ object FileUtils {
         val resolvedName = filenameHint ?: queryDisplayName(context, uri)
         val ext = DocumentType.extensionFor(uri.toString(), resolvedMime, resolvedName)
 
-        val out = File(dir, "$key.$ext")
-        if (out.exists() && out.length() > 0) return out
+        // Reuse an existing cache copy only while the source is unchanged.
+        // A stale copy (resized/replaced document) is deleted and re-imported.
+        val currentStamp = sourceStamp(context, uri)
+        val stampFile = File(dir, "$key.stamp")
+        val existing = dir.listFiles { file ->
+            file.isFile &&
+                file.name.startsWith("$key.") &&
+                !file.name.endsWith(".tmp") &&
+                !file.name.endsWith(".stamp") &&
+                file.length() > 0
+        }?.firstOrNull()
+        if (existing != null &&
+            stampFile.exists() &&
+            runCatching { stampFile.readText() }.getOrNull() == currentStamp
+        ) {
+            return existing
+        }
+        existing?.delete()
+        stampFile.delete()
 
         return try {
             val inputStream = openUriStream(context, uri) ?: return null
@@ -161,6 +218,7 @@ object FileUtils {
                 tempOut.copyTo(finalOut, overwrite = true)
                 tempOut.delete()
             }
+            runCatching { stampFile.writeText(currentStamp) }
             finalOut
         } catch (_: Exception) {
             null

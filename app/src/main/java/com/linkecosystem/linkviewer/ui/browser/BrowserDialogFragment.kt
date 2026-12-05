@@ -151,13 +151,23 @@ class BrowserDialogFragment : DialogFragment() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putStringArrayList("tabUrls",    ArrayList(tabs.map { it.url }))
-        outState.putStringArrayList("tabTitles",  ArrayList(tabs.map { it.title }))
+        // Never persist private-tab URLs/titles into saved instance state: the
+        // bundle can be written to disk and included in backups/transfers.
+        outState.putStringArrayList(
+            "tabUrls",
+            ArrayList(tabs.map { if (it.isPrivate) "" else it.url })
+        )
+        outState.putStringArrayList(
+            "tabTitles",
+            ArrayList(tabs.map { if (it.isPrivate) "" else it.title })
+        )
         outState.putBooleanArray("tabPrivates",   BooleanArray(tabs.size) { tabs[it].isPrivate })
         outState.putInt("currentTabIndex", currentTabIndex)
     }
 
     override fun onDestroyView() {
+        zoomBadgeRunnable?.let { uiHandler.removeCallbacks(it) }
+        zoomBadgeRunnable = null
         super.onDestroyView()
         if (isRemoving) {
             for (tab in tabs) { tab.webView.stopLoading(); tab.webView.destroy() }
@@ -1817,10 +1827,11 @@ class BrowserDialogFragment : DialogFragment() {
     // ──────────────────────────────────────────────────────────────────────────
 
     private fun showZoomBadge(percent: Int) {
-        binding.zoomBadge.text = "$percent%"
-        binding.zoomBadge.isVisible = true
+        val b = _binding ?: return
+        b.zoomBadge.text = "$percent%"
+        b.zoomBadge.isVisible = true
         zoomBadgeRunnable?.let { uiHandler.removeCallbacks(it) }
-        zoomBadgeRunnable = Runnable { binding.zoomBadge.isVisible = false }
+        zoomBadgeRunnable = Runnable { _binding?.zoomBadge?.isVisible = false }
         uiHandler.postDelayed(zoomBadgeRunnable!!, 900)
     }
 

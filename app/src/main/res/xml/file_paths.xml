@@ -2,4 +2,10 @@
 <paths>
     <!-- App-internal downloads saved to getExternalFilesDir(null)/downloads -->
     <external-files-path name="browser_downloads" path="downloads/" />
+
+    <!-- Materialized document copies (cache/docs) used for sharing/open-with -->
+    <cache-path name="shared_docs" path="docs/" />
+
+    <!-- Fallback for any other app-internal file the user may share -->
+    <files-path name="shared_files" path="." />
 </paths>

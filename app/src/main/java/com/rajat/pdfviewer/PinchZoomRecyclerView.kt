@@ -33,6 +33,7 @@ class PinchZoomRecyclerView @JvmOverloads constructor(
     private var maxZoom = MAX_ZOOM
     private var zoomDuration = ZOOM_DURATION
     private var isZoomingInProgress = false
+    private var zoomAnimator: ValueAnimator? = null
 
     // Panning offsets and touch memory
     private var lastTouchX = 0f
@@ -259,6 +260,8 @@ class PinchZoomRecyclerView @JvmOverloads constructor(
      */
     private inner class ScaleListener : ScaleGestureDetector.SimpleOnScaleGestureListener() {
         override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
+            zoomAnimator?.cancel()
+            zoomAnimator = null
             isZoomingInProgress = true
             ignoreScaleAfterPointerUp = false
             pinchStartScale = scaleFactor
@@ -285,11 +288,15 @@ class PinchZoomRecyclerView @JvmOverloads constructor(
             if (newScale != scaleFactor) {
                 scaleFactor = newScale
 
-                posX = pinchStartFocusX - pinchContentFocusX * scaleFactor
+                // Follow the moving pinch midpoint while keeping the same document
+                // point beneath it. This avoids the zoom feeling detached from fingers.
+                val focusX = detector.focusX
+                val focusY = detector.focusY
+                posX = focusX - pinchContentFocusX * scaleFactor
                 if (isSinglePage()) {
-                    posY = pinchStartFocusY - pinchContentFocusY * scaleFactor
+                    posY = focusY - pinchContentFocusY * scaleFactor
                 } else {
-                    val desiredVisualOffset = pinchContentFocusY * scaleFactor - pinchStartFocusY
+                    val desiredVisualOffset = pinchContentFocusY * scaleFactor - focusY
                     val visualDelta = desiredVisualOffset - getCurrentMultiPageVisualOffset()
                     applyMultiPageVisualOffsetDelta(visualDelta)
                 }
@@ -312,6 +319,12 @@ class PinchZoomRecyclerView @JvmOverloads constructor(
         }
 
 
+    }
+
+    override fun onDetachedFromWindow() {
+        zoomAnimator?.cancel()
+        zoomAnimator = null
+        super.onDetachedFromWindow()
     }
 
     override fun fling(velocityX: Int, velocityY: Int): Boolean {
@@ -461,34 +474,55 @@ class PinchZoomRecyclerView @JvmOverloads constructor(
      * Animates a zoom operation centered on the provided focus point.
      */
     private fun zoomTo(targetScale: Float, focusX: Float, focusY: Float, duration: Long) {
+        val boundedTarget = targetScale.coerceIn(minZoom, maxZoom)
+        zoomAnimator?.cancel()
+        if (width <= 0 || height <= 0 || duration <= 0L) {
+            scaleFactor = boundedTarget
+            clampPosition()
+            invalidate()
+            zoomChangeListener?.invoke(isZoomedIn(), scaleFactor)
+            zoomEndListener?.invoke(scaleFactor)
+            return
+        }
+
         val startScale = scaleFactor
         val focusXInContent = (focusX - posX) / scaleFactor
-        val focusYInContent = (focusY - posY) / scaleFactor
+        val focusYInContent = if (isSinglePage()) {
+            (focusY - posY) / scaleFactor
+        } else {
+            (getCurrentMultiPageVisualOffset() + focusY) / scaleFactor
+        }
 
-        ValueAnimator.ofFloat(0f, 1f).apply {
+        zoomAnimator = ValueAnimator.ofFloat(startScale, boundedTarget).apply {
             this.duration = duration
             interpolator = AccelerateDecelerateInterpolator()
             addUpdateListener { animator ->
-                val fraction = animator.animatedValue as Float
-                val scale = startScale + (targetScale - startScale) * fraction
-                scaleFactor = scale
-
+                scaleFactor = (animator.animatedValue as Float).coerceIn(minZoom, maxZoom)
                 posX = focusX - focusXInContent * scaleFactor
-                posY = focusY - focusYInContent * scaleFactor
-
+                if (isSinglePage()) {
+                    posY = focusY - focusYInContent * scaleFactor
+                } else {
+                    val desiredVisualOffset = focusYInContent * scaleFactor - focusY
+                    applyMultiPageVisualOffsetDelta(desiredVisualOffset - getCurrentMultiPageVisualOffset())
+                }
                 clampPosition()
                 invalidate()
                 awakenScrollBars()
-
                 zoomChangeListener?.invoke(isZoomedIn(), scaleFactor)
             }
             addListener(object : AnimatorListenerAdapter() {
-                    override fun onAnimationEnd(animation: Animator) {
+                override fun onAnimationEnd(animation: Animator) {
+                    if (zoomAnimator === animation) {
+                        zoomAnimator = null
                         zoomEndListener?.invoke(scaleFactor)
                     }
-                })
-                start()
+                }
 
+                override fun onAnimationCancel(animation: Animator) {
+                    if (zoomAnimator === animation) zoomAnimator = null
+                }
+            })
+            start()
         }
     }
 

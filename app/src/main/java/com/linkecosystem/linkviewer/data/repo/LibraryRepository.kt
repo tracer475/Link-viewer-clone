@@ -108,10 +108,18 @@ class LibraryRepository(context: Context) {
         pruneMissing(scanned.map { it.uri.toString() }.toSet())
     }
 
-    /** Removes library rows whose file is no longer present in MediaStore. */
+    /**
+     * Removes library rows whose MediaStore file is no longer present.
+     *
+     * Only `content://media/...` rows are pruned. Documents imported from
+     * third-party providers (SAF, Downloads, Drive, …) are never part of a
+     * MediaStore scan and must survive so their library entries are not lost.
+     * An empty scan is treated as "unknown" rather than "everything deleted".
+     */
     private suspend fun pruneMissing(validUris: Set<String>) {
         if (validUris.isEmpty()) return
         documentDao.getAllUris()
+            .filter { it.startsWith(MEDIA_URI_PREFIX) }
             .filterNot { it in validUris }
             .forEach { uri ->
                 try {
@@ -243,5 +251,10 @@ class LibraryRepository(context: Context) {
         bookmarkDao.deleteAll()
         fileSettingsDao.deleteAll()
         documentDao.deleteAll()
+    }
+
+    private companion object {
+        /** Rows owned by MediaStore; third-party SAF URIs must never be pruned. */
+        const val MEDIA_URI_PREFIX = "content://media/"
     }
 }

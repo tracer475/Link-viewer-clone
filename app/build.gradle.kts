@@ -1,6 +1,5 @@
 import java.util.Properties
 import java.io.FileInputStream
-import java.io.FileOutputStream
 
 plugins {
     alias(libs.plugins.android.application)
@@ -16,19 +15,24 @@ if (versionPropsFile.exists()) {
 var vCode = (versionProps["VERSION_CODE"] as? String)?.toInt() ?: 1
 var vName = (versionProps["VERSION_NAME"] as? String) ?: "1.0.0"
 
-// Increment version code automatically on build execution
-gradle.taskGraph.whenReady {
-    if (allTasks.any { it.name.startsWith("assemble") || it.name.startsWith("bundle") }) {
-        vCode += 1
-        val parts = vName.split(".")
-        if (parts.size == 3) {
-            val patch = parts[2].toIntOrNull() ?: 0
-            vName = "${parts[0]}.${parts[1]}.${patch + 1}"
-        }
-        versionProps["VERSION_CODE"] = vCode.toString()
-        versionProps["VERSION_NAME"] = vName
-        versionProps.store(FileOutputStream(versionPropsFile), null)
+// Increment the version *before* `android.defaultConfig` is configured so the
+// APK and version.properties always agree. The previous implementation bumped
+// inside taskGraph.whenReady(), which runs after configuration and therefore
+// shipped an APK with the previous version while storing the next one.
+val requestedTasks = gradle.startParameter.taskNames.map { it.substringAfterLast(':') }
+val isAppBuild = requestedTasks.any {
+    it.startsWith("assemble", ignoreCase = true) || it.startsWith("bundle", ignoreCase = true)
+}
+if (isAppBuild) {
+    vCode += 1
+    val parts = vName.split(".")
+    if (parts.size == 3) {
+        val patch = parts[2].toIntOrNull() ?: 0
+        vName = "${parts[0]}.${parts[1]}.${patch + 1}"
     }
+    versionProps["VERSION_CODE"] = vCode.toString()
+    versionProps["VERSION_NAME"] = vName
+    versionPropsFile.outputStream().use { versionProps.store(it, null) }
 }
 
 android {

@@ -7,8 +7,6 @@ import android.os.Looper
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import android.view.animation.AlphaAnimation
-import android.view.animation.LinearInterpolator
 import androidx.recyclerview.widget.RecyclerView
 import com.linkecosystem.linkviewer.databinding.ListItemPdfPageBinding
 import com.rajat.pdfviewer.util.CommonUtils
@@ -71,9 +69,13 @@ internal class PdfViewAdapter(
         private var scope = MainScope()
 
         fun bind(position: Int) {
+            val isSamePage = currentBoundPage == position
             cancelJobs()
             currentBoundPage = position
-            clearDisplayedBitmapReference()
+            if (!isSamePage) {
+                clearDisplayedBitmapReference()
+                itemBinding.pageView.setImageDrawable(null)
+            }
             hasRetried = false
             hasTriggeredFallbackRender = false
             bindGeneration++
@@ -82,10 +84,10 @@ internal class PdfViewAdapter(
             val displayWidth = itemBinding.pageView.width.takeIf { it > 0 }
                 ?: context.resources.displayMetrics.widthPixels
 
-            itemBinding.pageView.setImageDrawable(null)
-
-            itemBinding.root.layoutParams = itemBinding.root.layoutParams.apply {
-                this.height = ViewGroup.LayoutParams.WRAP_CONTENT
+            if (!isSamePage) {
+                itemBinding.root.layoutParams = itemBinding.root.layoutParams.apply {
+                    this.height = ViewGroup.LayoutParams.WRAP_CONTENT
+                }
             }
 
             itemBinding.pageLoadingLayout.pdfViewPageLoadingProgress.visibility =
@@ -97,20 +99,26 @@ internal class PdfViewAdapter(
             updateAnnotations()
 
             scope.launch {
+                // Restore cached page pixels first. Text extraction can be comparatively slow
+                // and must not leave an otherwise cached page blank while scrolling.
+                val cached = withContext(Dispatchers.IO) {
+                    renderer.getBitmapFromCache(position)
+                }
+                if (currentBoundPage != position) return@launch
+                if (cached != null && !hasLiveBitmap()) {
+                    applyCachedBitmap(cached, displayWidth)
+                }
+
                 val textData = if (parentView.isPdfDocument) {
                     withContext(Dispatchers.IO) {
                         parentView.pdfFile?.let { PdfTextExtractor.getPageTextData(it, position) }
                     }
                 } else null
-                itemBinding.selectionView.pageTextData = textData
-
-                val cached = withContext(Dispatchers.IO) {
-                    renderer.getBitmapFromCache(position)
+                if (currentBoundPage == position) {
+                    itemBinding.selectionView.pageTextData = textData
                 }
 
-                if (cached != null && currentBoundPage == position && applyCachedBitmap(cached, displayWidth)) {
-                    return@launch
-                }
+                if (cached != null) return@launch
 
                 renderer.getPageDimensionsAsync(position) { size ->
                     if (currentBoundPage != position) return@getPageDimensionsAsync
@@ -292,21 +300,23 @@ internal class PdfViewAdapter(
             itemBinding.updateLayoutParams(height)
             itemBinding.pageView.setImageBitmap(bitmap)
             displayedBitmap = bitmap
-            applyFadeInAnimation(itemBinding.pageView)
             itemBinding.pageLoadingLayout.pdfViewPageLoadingProgress.visibility = View.GONE
             return true
         }
 
         private fun ListItemPdfPageBinding.updateLayoutParams(height: Int) {
-            root.layoutParams = root.layoutParams.apply {
-                this.height = height
-                (this as? ViewGroup.MarginLayoutParams)?.setMargins(
-                    pageSpacing.left, pageSpacing.top, pageSpacing.right, pageSpacing.bottom
-                )
-            }
-            root.requestLayout()
-            pageView.requestLayout()
-            runCatching { parentView.recyclerView.requestLayout() }
+            val params = root.layoutParams ?: return
+            val marginsMatch = (params as? ViewGroup.MarginLayoutParams)?.let {
+                it.leftMargin == pageSpacing.left && it.topMargin == pageSpacing.top &&
+                    it.rightMargin == pageSpacing.right && it.bottomMargin == pageSpacing.bottom
+            } ?: true
+            if (params.height == height && marginsMatch) return
+
+            params.height = height
+            (params as? ViewGroup.MarginLayoutParams)?.setMargins(
+                pageSpacing.left, pageSpacing.top, pageSpacing.right, pageSpacing.bottom
+            )
+            root.layoutParams = params
         }
 
         fun forceRenderAtCurrentScale() {
@@ -418,11 +428,5 @@ internal class PdfViewAdapter(
         private fun renderHeightFor(renderWidth: Int, displayWidth: Int, displayHeight: Int): Int =
             (renderWidth.toFloat() * displayHeight / displayWidth).toInt().coerceAtLeast(1)
 
-        private fun applyFadeInAnimation(view: View) {
-            view.startAnimation(AlphaAnimation(0F, 1F).apply {
-                interpolator = LinearInterpolator()
-                duration = 300
-            })
-        }
     }
 }

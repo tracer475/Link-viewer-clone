@@ -19,7 +19,6 @@ import android.widget.TextView
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
-import androidx.recyclerview.widget.DefaultItemAnimator
 import androidx.recyclerview.widget.DividerItemDecoration
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -143,12 +142,12 @@ class PdfRendererView @JvmOverloads constructor(
     }
 
     /**
-     * Initializes the viewer with a [com.linkecosystem.linkviewer.ui.reader.DocumentRenderer]
+     * Initializes the viewer with a [com.linkecosystem.linkviewer.data.model.DocumentRenderer]
      * (e.g. PowerPoint slides) using the same zoom/scroll/cache RecyclerView pipeline.
      */
     fun initWithDocumentRenderer(
         file: File,
-        documentRenderer: com.linkecosystem.linkviewer.ui.reader.DocumentRenderer,
+        documentRenderer: com.linkecosystem.linkviewer.data.model.DocumentRenderer,
         cacheStrategy: CacheStrategy = CacheStrategy.MAXIMIZE_PERFORMANCE
     ) {
         this.isPdfDocument = documentRenderer.documentType == com.linkecosystem.linkviewer.data.model.DocumentType.PDF
@@ -277,7 +276,9 @@ class PdfRendererView @JvmOverloads constructor(
 
         recyclerView.apply {
             adapter = pdfViewAdapter
-            itemAnimator = DefaultItemAnimator()
+            // Page cells are rendered asynchronously; RecyclerView change animations can
+            // flash white while an existing page bitmap is being replaced after zoom.
+            itemAnimator = null
             if (showDivider) {
                 DividerItemDecoration(context, DividerItemDecoration.VERTICAL).apply {
                     divider?.let { setDrawable(it) }
