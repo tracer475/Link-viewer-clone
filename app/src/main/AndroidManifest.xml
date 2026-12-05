@@ -155,6 +155,14 @@
             android:theme="@style/Theme.LinkViewer"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
             android:windowSoftInputMode="adjustResize" />
+
+        <!-- Full-screen PowerPoint presentation mode. -->
+        <activity
+            android:name=".ui.reader.PresentationActivity"
+            android:exported="false"
+            android:label="@string/presentation"
+            android:theme="@style/Theme.LinkViewer"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden" />
             
         <!-- File Explorer -->
         <activity

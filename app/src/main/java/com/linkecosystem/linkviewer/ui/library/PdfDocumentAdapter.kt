@@ -1,7 +1,9 @@
 package com.linkecosystem.linkviewer.ui.library
 
 import android.view.LayoutInflater
+import android.view.View
 import android.view.ViewGroup
+import androidx.core.view.isVisible
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
@@ -10,7 +12,6 @@ import kotlinx.coroutines.launch
 import com.linkecosystem.linkviewer.data.model.LibraryView
 import com.linkecosystem.linkviewer.data.model.PdfDocument
 import com.linkecosystem.linkviewer.databinding.ItemPdfGridBinding
-import com.linkecosystem.linkviewer.databinding.ItemPdfListBinding
 import com.linkecosystem.linkviewer.utils.Formatters
 
 /**
@@ -47,8 +48,9 @@ class PdfDocumentAdapter(
             val binding = ItemPdfGridBinding.inflate(LayoutInflater.from(parent.context), parent, false)
             GridViewHolder(binding)
         } else {
-            val binding = ItemPdfListBinding.inflate(LayoutInflater.from(parent.context), parent, false)
-            ListViewHolder(binding)
+            val view = LayoutInflater.from(parent.context)
+                .inflate(R.layout.item_document_card, parent, false)
+            ListViewHolder(view)
         }
 
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
@@ -74,21 +76,15 @@ class PdfDocumentAdapter(
         }
     }
 
-    inner class ListViewHolder(private val binding: ItemPdfListBinding) :
-        RecyclerView.ViewHolder(binding.root) {
+    inner class ListViewHolder(private val view: View) :
+        RecyclerView.ViewHolder(view) {
         fun bind(doc: PdfDocument) {
-            // Small thumbnail (~38×50dp target width in the new layout)
-            bindThumbnail(binding.itemThumbnail, doc, 38)
-            binding.itemFilename.text = doc.filename
-            binding.itemPagesBadge.text = if (doc.pageCount > 0) "${doc.pageCount}" else "—"
-
-            // Combined secondary line: "17.6 MB · 353 pg · 2d ago"
-            val size = Formatters.fileSize(doc.fileSize)
-            val pages = if (doc.pageCount > 0) "${doc.pageCount} pg" else "— pg"
-            val opened = if (doc.lastOpened > 0) Formatters.relativeTimestamp(doc.lastOpened) else "never"
-            binding.itemMetadata.text = "$size · $pages · $opened"
-
-            binding.root.setOnClickListener { onItemClick(doc) }
+            DocumentCardBinder.bind(view, doc)
+            // This tab has no per-row menu/selection; keep the shared card
+            // layout visually identical to Recent.
+            view.findViewById<View>(R.id.cb).isVisible = false
+            view.findViewById<View>(R.id.kebab).isVisible = false
+            view.setOnClickListener { onItemClick(doc) }
         }
     }
 

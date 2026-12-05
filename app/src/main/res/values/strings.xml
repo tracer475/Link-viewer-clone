@@ -196,5 +196,11 @@
     <string name="ppt_encrypted_error">This PowerPoint presentation is password-protected and cannot be opened.</string>
     <string name="reader_speaker_notes">Speaker notes</string>
     <string name="reader_no_speaker_notes">No speaker notes on this slide.</string>
+
+    <string name="presentation">Presentation</string>
+    <string name="presentation_slide">Presentation slide</string>
+    <string name="presentation_toggle_orientation">Switch between portrait and landscape</string>
+    <string name="presentation_previous">Previous slide</string>
+    <string name="presentation_next">Next slide</string>
     <string name="cd_back">Back</string>
 </resources>

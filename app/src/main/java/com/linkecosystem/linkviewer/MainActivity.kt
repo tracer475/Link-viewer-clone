@@ -115,16 +115,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     fun openBrowser(url: String? = null) {
-        val tag = com.linkecosystem.linkviewer.ui.browser.BrowserDialogFragment.TAG
-        val existing = supportFragmentManager.findFragmentByTag(tag)
-            as? com.linkecosystem.linkviewer.ui.browser.BrowserDialogFragment
-        
-        if (existing != null && existing.isAdded) {
-            existing.restoreFromMinimize(url)
-        } else {
-            val frag = com.linkecosystem.linkviewer.ui.browser.BrowserDialogFragment.newInstance(url)
-            frag.show(supportFragmentManager, tag)
-        }
+        com.linkecosystem.linkviewer.ui.browser.BrowserDialogFragment.open(this, url)
     }
 
     fun onBrowserMinimized() {

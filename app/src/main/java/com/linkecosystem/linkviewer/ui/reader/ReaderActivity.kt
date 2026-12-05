@@ -130,13 +130,12 @@ class ReaderActivity : AppCompatActivity() {
         setupViewerCallbacks()
         setupChrome()
 
-        // Browser FAB setup
+        // Browser FAB setup — reuse a minimized browser session instead of
+        // replacing it with a fresh, empty instance.
         val prefs = com.linkecosystem.linkviewer.ui.browser.BrowserPrefs(this)
         binding.fabBrowser.visibility = if (prefs.showFab) android.view.View.VISIBLE else android.view.View.GONE
         binding.fabBrowser.setOnClickListener {
-            val tag = com.linkecosystem.linkviewer.ui.browser.BrowserDialogFragment.TAG
-            val frag = com.linkecosystem.linkviewer.ui.browser.BrowserDialogFragment.newInstance(null)
-            frag.show(supportFragmentManager, tag)
+            com.linkecosystem.linkviewer.ui.browser.BrowserDialogFragment.open(this)
         }
         val isLandscape = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
         if (isLandscape) {
@@ -145,6 +144,20 @@ class ReaderActivity : AppCompatActivity() {
         }
 
         observeState()
+    }
+
+    // ------------------------------------------------------------------ browser host
+
+    /** Called by the browser dialog when it is minimized. */
+    fun onBrowserMinimized() {
+        val prefs = com.linkecosystem.linkviewer.ui.browser.BrowserPrefs(this)
+        binding.fabBrowser.isVisible = prefs.showFab
+    }
+
+    /** Called by the browser dialog when it is fully closed. */
+    fun onBrowserClosed() {
+        val prefs = com.linkecosystem.linkviewer.ui.browser.BrowserPrefs(this)
+        binding.fabBrowser.isVisible = prefs.showFab
     }
 
     // ------------------------------------------------------------------ pdf viewer
@@ -340,7 +353,7 @@ class ReaderActivity : AppCompatActivity() {
             requestedOrientation = originalOrientation
             
             binding.immersiveProgressTrackFill.isVisible = false
-            binding.adBannerContainer.root.isVisible = true
+            binding.adBannerContainer.root.isVisible = false
             val prefs = com.linkecosystem.linkviewer.ui.browser.BrowserPrefs(this)
             binding.fabBrowser.isVisible = prefs.showFab
             binding.fabFocus.isVisible = true
@@ -845,6 +858,13 @@ class ReaderActivity : AppCompatActivity() {
                 .setPositiveButton(R.string.close, null)
                 .show()
         }
+
+        val presentationRow = popupView.findViewById<View>(R.id.action_presentation)
+        presentationRow.isVisible = viewModel.documentType.value.isPowerPoint
+        presentationRow.setOnClickListener {
+            popup.dismiss()
+            openPresentation()
+        }
         
         val nightSwitch = popupView.findViewById<android.widget.Switch>(R.id.switch_night_mode)
         nightSwitch.isChecked = viewModel.effectiveSettings.value.colorMode == ColorMode.NIGHT
@@ -949,6 +969,14 @@ class ReaderActivity : AppCompatActivity() {
         sheet.show(supportFragmentManager, ThumbnailsBottomSheet.TAG)
     }
 
+    private fun openPresentation() {
+        val file = viewModel.fileCache.value ?: run {
+            Toast.makeText(this, R.string.reader_open_failed, Toast.LENGTH_SHORT).show()
+            return
+        }
+        PresentationActivity.start(this, file, currentPage)
+    }
+
     private fun showJumpToPageDialog() {
         val dialogBinding = DialogPageJumpBinding.inflate(layoutInflater)
         dialogBinding.jumpInputLayout.hint =
@@ -1026,7 +1054,7 @@ class ReaderActivity : AppCompatActivity() {
             binding.adBannerContainer.root.isVisible = false
             binding.fabBrowser.isVisible = false
         } else if (!immersiveMode) {
-            binding.adBannerContainer.root.isVisible = true
+            binding.adBannerContainer.root.isVisible = false
             val prefs = com.linkecosystem.linkviewer.ui.browser.BrowserPrefs(this)
             binding.fabBrowser.isVisible = prefs.showFab
         }

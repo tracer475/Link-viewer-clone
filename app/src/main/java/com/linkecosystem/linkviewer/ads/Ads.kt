@@ -11,6 +11,12 @@ import com.linkecosystem.linkviewer.utils.AppLogger
 object Ads {
 
     /**
+     * Ad banners are disabled for now. Flip this to true (and keep the banner
+     * containers visible) when ads are reintroduced.
+     */
+    const val ENABLED = false
+
+    /**
      * Sets the (currently test) unit ID and loads the first ad. The container
      * stays visible because the layout already reserves the fixed-height strip
      * even before the first ad fills.
@@ -19,6 +25,13 @@ object Ads {
      * and leaves the reserved strip blank.
      */
     fun attach(adView: AdView?) {
+        if (!ENABLED) {
+            adView?.apply {
+                visibility = android.view.View.GONE
+                (parent as? android.view.View)?.visibility = android.view.View.GONE
+            }
+            return
+        }
         if (adView == null) {
             AppLogger.w("Ads.attach: banner view is null")
             return

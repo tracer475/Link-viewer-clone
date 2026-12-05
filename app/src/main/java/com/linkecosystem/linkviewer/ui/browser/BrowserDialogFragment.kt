@@ -21,6 +21,7 @@ import android.webkit.*
 import android.widget.*
 import androidx.core.view.isVisible
 import androidx.fragment.app.DialogFragment
+import androidx.fragment.app.FragmentActivity
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -65,9 +66,38 @@ class BrowserDialogFragment : DialogFragment() {
         var sessionWidthPx = -1
         var sessionHeightPx = -1
 
+        // Snapshot of the tabs taken when the browser is minimized. If the
+        // hosting activity is re-created while the browser is minimized, the
+        // dialog window (and its WebViews) can be torn down by the system;
+        // this snapshot lets us rebuild every tab instead of starting blank.
+        private var minimizedTabs: List<MinimizedTab>? = null
+        private var minimizedIndex: Int = -1
+        private var hasMinimizedSession: Boolean = false
+
         fun newInstance(url: String? = null) = BrowserDialogFragment().apply {
             arguments = Bundle().apply { if (url != null) putString(EXTRA_URL, url) }
         }
+
+        /**
+         * Opens the browser, reusing the minimized instance when one is alive
+         * in [activity]. Used by both MainActivity and ReaderActivity so a
+         * minimized session is never replaced by a fresh, empty browser.
+         */
+        fun open(activity: FragmentActivity, url: String? = null) {
+            val existing = activity.supportFragmentManager
+                .findFragmentByTag(TAG) as? BrowserDialogFragment
+            if (existing != null && existing.isAdded) {
+                existing.restoreFromMinimize(url)
+            } else {
+                newInstance(url).show(activity.supportFragmentManager, TAG)
+            }
+        }
+
+        private data class MinimizedTab(
+            val url: String,
+            val title: String,
+            val isPrivate: Boolean
+        )
     }
 
     // ──────────────────────────────────────────────────────────────────────────
@@ -77,6 +107,10 @@ class BrowserDialogFragment : DialogFragment() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setStyle(STYLE_NO_TITLE, R.style.BrowserDialogTheme)
+
+        // Tapping outside the floating window must not dismiss the browser:
+        // minimize is the only non-destructive way to leave it.
+        isCancelable = false
 
         historyDb    = BrowserHistoryDb(requireContext())
         bookmarkDb   = BrowserBookmarkDb(requireContext())
@@ -135,12 +169,31 @@ class BrowserDialogFragment : DialogFragment() {
                 return
             }
         }
+
+        // The dialog window can be torn down while minimized (for example on an
+        // activity re-creation). Rebuild the last visible session rather than
+        // silently starting a new, empty tab.
+        val session = if (hasMinimizedSession) minimizedTabs else null
+        if (!session.isNullOrEmpty() && tabs.isEmpty()) {
+            tabs.clear()
+            for (tab in session) {
+                val wv = WebView(requireContext())
+                setupWebView(wv, tab.isPrivate)
+                tabs.add(BrowserTab(webView = wv, isPrivate = tab.isPrivate, title = tab.title, url = tab.url))
+                if (tab.url.isNotEmpty()) wv.loadUrl(tab.url)
+            }
+            showTab(minimizedIndex.coerceIn(0, tabs.size - 1))
+            hasMinimizedSession = false
+            return
+        }
+
         if (tabs.isEmpty()) addNewTab(arguments?.getString(EXTRA_URL), isPrivate = false)
         else showTab(currentTabIndex)
     }
 
     override fun onStart() {
         super.onStart()
+        dialog?.setCanceledOnTouchOutside(false)
         val window = dialog?.window ?: return
         val dm     = resources.displayMetrics
         val w = if (sessionWidthPx  > 0) sessionWidthPx  else (dm.widthPixels  * 0.90).toInt()
@@ -256,18 +309,46 @@ class BrowserDialogFragment : DialogFragment() {
     }
 
     fun restoreFromMinimize(url: String?) {
-        dialog?.show()
-        if (url != null) addNewTab(url, false)
+        val d = dialog
+        if (d != null) {
+            hasMinimizedSession = false
+            d.show()
+            if (url != null) addNewTab(url, false)
+            return
+        }
+
+        // The dialog window was detached while minimized. Rebuild this
+        // fragment from the session snapshot instead of showing nothing.
+        val host = activity ?: return
+        val fm = host.supportFragmentManager
+        if (isAdded) {
+            fm.beginTransaction().remove(this).commitAllowingStateLoss()
+            fm.executePendingTransactions()
+        }
+        newInstance(url).show(fm, TAG)
     }
 
     private fun minimize() {
+        // Snapshot before the window is hidden so the tabs survive even if the
+        // hosting activity re-creates this fragment while minimized.
+        minimizedTabs = tabs.map {
+            MinimizedTab(url = it.url, title = it.title, isPrivate = it.isPrivate)
+        }
+        minimizedIndex = currentTabIndex
+        hasMinimizedSession = minimizedTabs?.isNotEmpty() == true
+
         (activity as? MainActivity)?.onBrowserMinimized()
+        (activity as? com.linkecosystem.linkviewer.ui.reader.ReaderActivity)?.onBrowserMinimized()
         dialog?.hide()
     }
 
     private fun closeBrowser() {
+        hasMinimizedSession = false
+        minimizedTabs = null
+        minimizedIndex = -1
         dismissAllowingStateLoss()
         (activity as? MainActivity)?.onBrowserClosed()
+        (activity as? com.linkecosystem.linkviewer.ui.reader.ReaderActivity)?.onBrowserClosed()
     }
 
     // ──────────────────────────────────────────────────────────────────────────
